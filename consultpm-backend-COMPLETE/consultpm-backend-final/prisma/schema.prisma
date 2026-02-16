@@ -1,0 +1,586 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ============================================================================
+// USERS & AUTHENTICATION
+// ============================================================================
+
+model User {
+  id            String    @id @default(uuid()) @db.Uuid
+  email         String    @unique @db.VarChar(255)
+  passwordHash  String    @map("password_hash") @db.VarChar(255)
+  firstName     String    @map("first_name") @db.VarChar(100)
+  lastName      String    @map("last_name") @db.VarChar(100)
+  role          UserRole
+  phoneNumber   String?   @map("phone_number") @db.VarChar(20)
+  clientId      String?   @map("client_id") @db.Uuid
+  isActive      Boolean   @default(true) @map("is_active")
+  lastLoginAt   DateTime? @map("last_login_at") @db.Timestamp(6)
+  createdAt     DateTime  @default(now()) @map("created_at") @db.Timestamp(6)
+  updatedAt     DateTime  @updatedAt @map("updated_at") @db.Timestamp(6)
+  deletedAt     DateTime? @map("deleted_at") @db.Timestamp(6)
+
+  // Relations
+  client                    Client?                   @relation(fields: [clientId], references: [id])
+  refreshTokens             RefreshToken[]
+  createdClients            Client[]                  @relation("ClientCreator")
+  ownedProjects             Project[]                 @relation("ProjectOwner")
+  createdProjects           Project[]                 @relation("ProjectCreator")
+  assignedTasks             Task[]                    @relation("TaskAssignee")
+  completedTasks            Task[]                    @relation("TaskCompleter")
+  createdTasks              Task[]                    @relation("TaskCreator")
+  selectedTaskOutcomes      TaskOutcome[]
+  createdDocuments          Document[]                @relation("DocumentCreator")
+  lockedDocuments           Document[]                @relation("DocumentLocker")
+  createdDocumentVersions   DocumentVersion[]
+  documentApprovals         DocumentApproval[]
+  notifications             Notification[]
+  notificationPreferences   NotificationPreferences?
+  createdGuestUsers         GuestUser[]
+  createdProjectTemplates   ProjectTemplate[]
+  activityLogs              ActivityLog[]
+  systemSettingsUpdates     SystemSettings[]
+
+  @@index([email])
+  @@index([clientId])
+  @@index([role])
+  @@map("users")
+}
+
+enum UserRole {
+  admin
+  consultant
+  client
+  guest
+
+  @@map("user_role")
+}
+
+model RefreshToken {
+  id        String   @id @default(uuid()) @db.Uuid
+  userId    String   @map("user_id") @db.Uuid
+  tokenHash String   @map("token_hash") @db.VarChar(255)
+  expiresAt DateTime @map("expires_at") @db.Timestamp(6)
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamp(6)
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([expiresAt])
+  @@map("refresh_tokens")
+}
+
+// ============================================================================
+// CLIENTS & ORGANIZATIONS
+// ============================================================================
+
+model Client {
+  id             String   @id @default(uuid()) @db.Uuid
+  name           String   @db.VarChar(255)
+  description    String?  @db.Text
+  contactEmail   String?  @map("contact_email") @db.VarChar(255)
+  contactPhone   String?  @map("contact_phone") @db.VarChar(20)
+  billingAddress Json?    @map("billing_address") @db.JsonB
+  settings       Json?    @db.JsonB
+  isActive       Boolean  @default(true) @map("is_active")
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamp(6)
+  updatedAt      DateTime @updatedAt @map("updated_at") @db.Timestamp(6)
+  createdBy      String?  @map("created_by") @db.Uuid
+  deletedAt      DateTime? @map("deleted_at") @db.Timestamp(6)
+
+  creator          User?             @relation("ClientCreator", fields: [createdBy], references: [id])
+  users            User[]
+  projects         Project[]
+  projectTemplates ProjectTemplate[]
+
+  @@index([name])
+  @@map("clients")
+}
+
+// ============================================================================
+// PROJECTS
+// ============================================================================
+
+model Project {
+  id                      String        @id @default(uuid()) @db.Uuid
+  clientId                String        @map("client_id") @db.Uuid
+  name                    String        @db.VarChar(255)
+  description             String?       @db.Text
+  projectType             String?       @map("project_type") @db.VarChar(100)
+  status                  ProjectStatus @default(active)
+  healthStatus            HealthStatus  @default(green) @map("health_status")
+  healthLastCalculatedAt  DateTime?     @map("health_last_calculated_at") @db.Timestamp(6)
+  startDate               DateTime?     @map("start_date") @db.Date
+  targetEndDate           DateTime?     @map("target_end_date") @db.Date
+  createdFromTemplateId   String?       @map("created_from_template_id") @db.Uuid
+  ownerId                 String?       @map("owner_id") @db.Uuid
+  metadata                Json?         @db.JsonB
+  createdAt               DateTime      @default(now()) @map("created_at") @db.Timestamp(6)
+  updatedAt               DateTime      @updatedAt @map("updated_at") @db.Timestamp(6)
+  createdBy               String?       @map("created_by") @db.Uuid
+  deletedAt               DateTime?     @map("deleted_at") @db.Timestamp(6)
+
+  client   Client            @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  owner    User?             @relation("ProjectOwner", fields: [ownerId], references: [id])
+  creator  User?             @relation("ProjectCreator", fields: [createdBy], references: [id])
+  template ProjectTemplate?  @relation(fields: [createdFromTemplateId], references: [id])
+  tasks    Task[]
+  documents Document[]
+
+  @@index([clientId])
+  @@index([status])
+  @@index([healthStatus])
+  @@index([ownerId])
+  @@map("projects")
+}
+
+enum ProjectStatus {
+  active
+  on_hold
+  completed
+  cancelled
+
+  @@map("project_status")
+}
+
+enum HealthStatus {
+  green
+  yellow
+  red
+
+  @@map("health_status")
+}
+
+// ============================================================================
+// TASKS
+// ============================================================================
+
+model Task {
+  id                        String        @id @default(uuid()) @db.Uuid
+  projectId                 String        @map("project_id") @db.Uuid
+  parentTaskId              String?       @map("parent_task_id") @db.Uuid
+  title                     String        @db.VarChar(255)
+  description               String?       @db.Text
+  status                    TaskStatus    @default(pending)
+  priority                  TaskPriority  @default(medium)
+  deadlineDate              DateTime?     @map("deadline_date") @db.Timestamp(6)
+  deadlineType              DeadlineType? @map("deadline_type")
+  internalDeadlineDate      DateTime?     @map("internal_deadline_date") @db.Timestamp(6)
+  assignedTo                String?       @map("assigned_to") @db.Uuid
+  conditionType             ConditionType @default(always_active) @map("condition_type")
+  activationTrigger         Json?         @map("activation_trigger") @db.JsonB
+  requiresDocumentApproval  Boolean       @default(false) @map("requires_document_approval")
+  linkedDocumentIds         String[]      @map("linked_document_ids") @db.Uuid
+  completedAt               DateTime?     @map("completed_at") @db.Timestamp(6)
+  completedBy               String?       @map("completed_by") @db.Uuid
+  estimatedHours            Decimal?      @map("estimated_hours") @db.Decimal(5, 2)
+  actualHours               Decimal?      @map("actual_hours") @db.Decimal(5, 2)
+  position                  Int?
+  metadata                  Json?         @db.JsonB
+  createdAt                 DateTime      @default(now()) @map("created_at") @db.Timestamp(6)
+  updatedAt                 DateTime      @updatedAt @map("updated_at") @db.Timestamp(6)
+  createdBy                 String?       @map("created_by") @db.Uuid
+  deletedAt                 DateTime?     @map("deleted_at") @db.Timestamp(6)
+
+  project        Project            @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  parentTask     Task?              @relation("TaskHierarchy", fields: [parentTaskId], references: [id])
+  subtasks       Task[]             @relation("TaskHierarchy")
+  assignee       User?              @relation("TaskAssignee", fields: [assignedTo], references: [id])
+  completer      User?              @relation("TaskCompleter", fields: [completedBy], references: [id])
+  creator        User?              @relation("TaskCreator", fields: [createdBy], references: [id])
+  outcomes       TaskOutcome[]
+  predecessors   TaskDependency[]   @relation("DependencySuccessor")
+  successors     TaskDependency[]   @relation("DependencyPredecessor")
+
+  @@index([projectId])
+  @@index([parentTaskId])
+  @@index([status])
+  @@index([assignedTo])
+  @@index([deadlineDate])
+  @@index([conditionType])
+  @@map("tasks")
+}
+
+enum TaskStatus {
+  pending
+  active
+  in_progress
+  completed
+  cancelled
+  conditional_inactive
+
+  @@map("task_status")
+}
+
+enum TaskPriority {
+  low
+  medium
+  high
+  critical
+
+  @@map("task_priority")
+}
+
+enum DeadlineType {
+  hard
+  internal
+
+  @@map("deadline_type")
+}
+
+enum ConditionType {
+  always_active
+  conditional_on_parent
+  conditional_on_sibling
+
+  @@map("condition_type")
+}
+
+model TaskOutcome {
+  id            String    @id @default(uuid()) @db.Uuid
+  taskId        String    @map("task_id") @db.Uuid
+  outcomeLabel  String    @map("outcome_label") @db.VarChar(100)
+  outcomeValue  String    @map("outcome_value") @db.VarChar(50)
+  selected      Boolean   @default(false)
+  selectedAt    DateTime? @map("selected_at") @db.Timestamp(6)
+  selectedBy    String?   @map("selected_by") @db.Uuid
+  notes         String?   @db.Text
+  createdAt     DateTime  @default(now()) @map("created_at") @db.Timestamp(6)
+
+  task     Task  @relation(fields: [taskId], references: [id], onDelete: Cascade)
+  selector User? @relation(fields: [selectedBy], references: [id])
+
+  @@index([taskId])
+  @@index([selected])
+  @@map("task_outcomes")
+}
+
+model TaskDependency {
+  id                  String           @id @default(uuid()) @db.Uuid
+  predecessorTaskId   String           @map("predecessor_task_id") @db.Uuid
+  successorTaskId     String           @map("successor_task_id") @db.Uuid
+  dependencyType      DependencyType   @default(finish_to_start) @map("dependency_type")
+  conditionValue      String?          @map("condition_value") @db.VarChar(50)
+  lagDays             Int              @default(0) @map("lag_days")
+  createdAt           DateTime         @default(now()) @map("created_at") @db.Timestamp(6)
+
+  predecessor Task @relation("DependencyPredecessor", fields: [predecessorTaskId], references: [id], onDelete: Cascade)
+  successor   Task @relation("DependencySuccessor", fields: [successorTaskId], references: [id], onDelete: Cascade)
+
+  @@unique([predecessorTaskId, successorTaskId])
+  @@index([predecessorTaskId])
+  @@index([successorTaskId])
+  @@map("task_dependencies")
+}
+
+enum DependencyType {
+  finish_to_start
+  start_to_start
+  finish_to_finish
+  start_to_finish
+
+  @@map("dependency_type")
+}
+
+// ============================================================================
+// DOCUMENTS & VERSIONS
+// ============================================================================
+
+model Document {
+  id                String          @id @default(uuid()) @db.Uuid
+  projectId         String          @map("project_id") @db.Uuid
+  folderPath        String          @default("/") @map("folder_path") @db.VarChar(500)
+  name              String          @db.VarChar(255)
+  description       String?         @db.Text
+  fileType          String?         @map("file_type") @db.VarChar(50)
+  googleDriveFileId String?         @unique @map("google_drive_file_id") @db.VarChar(255)
+  lockedBy          String?         @map("locked_by") @db.Uuid
+  lockedAt          DateTime?       @map("locked_at") @db.Timestamp(6)
+  lockExpiresAt     DateTime?       @map("lock_expires_at") @db.Timestamp(6)
+  approvalStatus    ApprovalStatus  @default(draft) @map("approval_status")
+  currentVersionId  String?         @map("current_version_id") @db.Uuid
+  fileSizeBytes     BigInt?         @map("file_size_bytes")
+  mimeType          String?         @map("mime_type") @db.VarChar(100)
+  tags              String[]        @db.Text
+  isExternalShared  Boolean         @default(false) @map("is_external_shared")
+  createdAt         DateTime        @default(now()) @map("created_at") @db.Timestamp(6)
+  updatedAt         DateTime        @updatedAt @map("updated_at") @db.Timestamp(6)
+  createdBy         String?         @map("created_by") @db.Uuid
+  deletedAt         DateTime?       @map("deleted_at") @db.Timestamp(6)
+
+  project   Project              @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  creator   User?                @relation("DocumentCreator", fields: [createdBy], references: [id])
+  locker    User?                @relation("DocumentLocker", fields: [lockedBy], references: [id])
+  versions  DocumentVersion[]
+  approvals DocumentApproval[]
+
+  @@index([projectId])
+  @@index([lockedBy])
+  @@index([approvalStatus])
+  @@index([folderPath])
+  @@index([googleDriveFileId])
+  @@map("documents")
+}
+
+enum ApprovalStatus {
+  draft
+  pending_approval
+  approved
+  rejected
+
+  @@map("approval_status")
+}
+
+model DocumentVersion {
+  id              String   @id @default(uuid()) @db.Uuid
+  documentId      String   @map("document_id") @db.Uuid
+  versionNumber   Int      @map("version_number")
+  gcsPath         String   @map("gcs_path") @db.VarChar(500)
+  gcsGenerationId String?  @map("gcs_generation_id") @db.VarChar(100)
+  fileSizeBytes   BigInt?  @map("file_size_bytes")
+  fileHash        String?  @map("file_hash") @db.VarChar(64)
+  mimeType        String?  @map("mime_type") @db.VarChar(100)
+  changeSummary   String?  @map("change_summary") @db.Text
+  createdAt       DateTime @default(now()) @map("created_at") @db.Timestamp(6)
+  createdBy       String?  @map("created_by") @db.Uuid
+
+  document  Document           @relation(fields: [documentId], references: [id], onDelete: Cascade)
+  creator   User?              @relation(fields: [createdBy], references: [id])
+  approvals DocumentApproval[]
+
+  @@unique([documentId, versionNumber])
+  @@index([documentId])
+  @@index([createdAt])
+  @@map("document_versions")
+}
+
+model DocumentApproval {
+  id             String         @id @default(uuid()) @db.Uuid
+  documentId     String         @map("document_id") @db.Uuid
+  versionId      String?        @map("version_id") @db.Uuid
+  approvedBy     String         @map("approved_by") @db.Uuid
+  approvalStatus ApprovalStatus @map("approval_status")
+  comments       String?        @db.Text
+  approvedAt     DateTime       @default(now()) @map("approved_at") @db.Timestamp(6)
+
+  document Document         @relation(fields: [documentId], references: [id], onDelete: Cascade)
+  version  DocumentVersion? @relation(fields: [versionId], references: [id])
+  approver User             @relation(fields: [approvedBy], references: [id])
+
+  @@index([documentId])
+  @@index([approvedBy])
+  @@map("document_approvals")
+}
+
+// ============================================================================
+// NOTIFICATIONS
+// ============================================================================
+
+model Notification {
+  id                    String             @id @default(uuid()) @db.Uuid
+  userId                String             @map("user_id") @db.Uuid
+  notificationType      String             @map("notification_type") @db.VarChar(50)
+  priority              NotificationPriority @default(normal)
+  sendEmail             Boolean            @default(true) @map("send_email")
+  sendSms               Boolean            @default(false) @map("send_sms")
+  sendInApp             Boolean            @default(true) @map("send_in_app")
+  title                 String             @db.VarChar(255)
+  message               String             @db.Text
+  actionUrl             String?            @map("action_url") @db.VarChar(500)
+  relatedEntityType     String?            @map("related_entity_type") @db.VarChar(50)
+  relatedEntityId       String?            @map("related_entity_id") @db.Uuid
+  status                NotificationStatus @default(pending)
+  emailSentAt           DateTime?          @map("email_sent_at") @db.Timestamp(6)
+  smsSentAt             DateTime?          @map("sms_sent_at") @db.Timestamp(6)
+  readAt                DateTime?          @map("read_at") @db.Timestamp(6)
+  errorMessage          String?            @map("error_message") @db.Text
+  isEscalation          Boolean            @default(false) @map("is_escalation")
+  escalationLevel       Int                @default(0) @map("escalation_level")
+  parentNotificationId  String?            @map("parent_notification_id") @db.Uuid
+  createdAt             DateTime           @default(now()) @map("created_at") @db.Timestamp(6)
+  scheduledFor          DateTime?          @map("scheduled_for") @db.Timestamp(6)
+  expiresAt             DateTime?          @map("expires_at") @db.Timestamp(6)
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([status])
+  @@index([scheduledFor])
+  @@index([relatedEntityType, relatedEntityId])
+  @@map("notifications")
+}
+
+enum NotificationPriority {
+  low
+  normal
+  high
+  urgent
+
+  @@map("notification_priority")
+}
+
+enum NotificationStatus {
+  pending
+  sent
+  failed
+  read
+
+  @@map("notification_status")
+}
+
+model NotificationPreferences {
+  id               String   @id @default(uuid()) @db.Uuid
+  userId           String   @unique @map("user_id") @db.Uuid
+  emailEnabled     Boolean  @default(true) @map("email_enabled")
+  smsEnabled       Boolean  @default(false) @map("sms_enabled")
+  quietHoursStart  String?  @map("quiet_hours_start") @db.Time(6)
+  quietHoursEnd    String?  @map("quiet_hours_end") @db.Time(6)
+  preferences      Json?    @db.JsonB
+  updatedAt        DateTime @updatedAt @map("updated_at") @db.Timestamp(6)
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@map("notification_preferences")
+}
+
+// ============================================================================
+// GUEST USERS
+// ============================================================================
+
+model GuestUser {
+  id           String    @id @default(uuid()) @db.Uuid
+  email        String    @db.VarChar(255)
+  firstName    String?   @map("first_name") @db.VarChar(100)
+  lastName     String?   @map("last_name") @db.VarChar(100)
+  passwordHash String?   @map("password_hash") @db.VarChar(255)
+  accessToken  String    @unique @map("access_token") @db.VarChar(255)
+  createdBy    String    @map("created_by") @db.Uuid
+  expiresAt    DateTime  @map("expires_at") @db.Timestamp(6)
+  isActive     Boolean   @default(true) @map("is_active")
+  maxUses      Int?      @map("max_uses")
+  useCount     Int       @default(0) @map("use_count")
+  lastAccessedAt DateTime? @map("last_accessed_at") @db.Timestamp(6)
+  createdAt    DateTime  @default(now()) @map("created_at") @db.Timestamp(6)
+
+  creator     User                     @relation(fields: [createdBy], references: [id])
+  permissions GuestAccessPermission[]
+  activityLog GuestActivityLog[]
+
+  @@index([email])
+  @@index([accessToken])
+  @@index([expiresAt])
+  @@map("guest_users")
+}
+
+model GuestAccessPermission {
+  id              String          @id @default(uuid()) @db.Uuid
+  guestUserId     String          @map("guest_user_id") @db.Uuid
+  resourceType    String          @map("resource_type") @db.VarChar(50)
+  resourceId      String          @map("resource_id") @db.Uuid
+  permissionLevel PermissionLevel @default(view) @map("permission_level")
+  createdAt       DateTime        @default(now()) @map("created_at") @db.Timestamp(6)
+
+  guestUser GuestUser @relation(fields: [guestUserId], references: [id], onDelete: Cascade)
+
+  @@index([guestUserId])
+  @@index([resourceType, resourceId])
+  @@map("guest_access_permissions")
+}
+
+enum PermissionLevel {
+  view
+  download
+
+  @@map("permission_level")
+}
+
+model GuestActivityLog {
+  id           String    @id @default(uuid()) @db.Uuid
+  guestUserId  String    @map("guest_user_id") @db.Uuid
+  action       String    @db.VarChar(50)
+  resourceType String?   @map("resource_type") @db.VarChar(50)
+  resourceId   String?   @map("resource_id") @db.Uuid
+  ipAddress    String?   @map("ip_address") @db.Inet
+  userAgent    String?   @map("user_agent") @db.Text
+  createdAt    DateTime  @default(now()) @map("created_at") @db.Timestamp(6)
+
+  guestUser GuestUser @relation(fields: [guestUserId], references: [id], onDelete: Cascade)
+
+  @@index([guestUserId])
+  @@index([createdAt])
+  @@map("guest_activity_log")
+}
+
+// ============================================================================
+// TEMPLATES
+// ============================================================================
+
+model ProjectTemplate {
+  id          String   @id @default(uuid()) @db.Uuid
+  name        String   @db.VarChar(255)
+  description String?  @db.Text
+  projectType String?  @map("project_type") @db.VarChar(100)
+  structure   Json     @db.JsonB
+  createdBy   String?  @map("created_by") @db.Uuid
+  isPublic    Boolean  @default(false) @map("is_public")
+  clientId    String?  @map("client_id") @db.Uuid
+  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamp(6)
+  updatedAt   DateTime @updatedAt @map("updated_at") @db.Timestamp(6)
+
+  creator  User?     @relation(fields: [createdBy], references: [id])
+  client   Client?   @relation(fields: [clientId], references: [id])
+  projects Project[]
+
+  @@index([createdBy])
+  @@index([clientId])
+  @@index([isPublic])
+  @@map("project_templates")
+}
+
+// ============================================================================
+// ACTIVITY & AUDIT
+// ============================================================================
+
+model ActivityLog {
+  id         String    @id @default(uuid()) @db.Uuid
+  userId     String?   @map("user_id") @db.Uuid
+  action     String    @db.VarChar(100)
+  entityType String?   @map("entity_type") @db.VarChar(50)
+  entityId   String?   @map("entity_id") @db.Uuid
+  oldValues  Json?     @map("old_values") @db.JsonB
+  newValues  Json?     @map("new_values") @db.JsonB
+  ipAddress  String?   @map("ip_address") @db.Inet
+  userAgent  String?   @map("user_agent") @db.Text
+  createdAt  DateTime  @default(now()) @map("created_at") @db.Timestamp(6)
+
+  user User? @relation(fields: [userId], references: [id])
+
+  @@index([userId])
+  @@index([entityType, entityId])
+  @@index([createdAt])
+  @@index([action])
+  @@map("activity_logs")
+}
+
+// ============================================================================
+// SETTINGS
+// ============================================================================
+
+model SystemSettings {
+  key         String   @id @db.VarChar(100)
+  value       Json     @db.JsonB
+  description String?  @db.Text
+  updatedAt   DateTime @updatedAt @map("updated_at") @db.Timestamp(6)
+  updatedBy   String?  @map("updated_by") @db.Uuid
+
+  updater User? @relation(fields: [updatedBy], references: [id])
+
+  @@map("system_settings")
+}
